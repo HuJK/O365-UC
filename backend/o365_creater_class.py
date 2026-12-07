@@ -176,7 +176,20 @@ class o365():
 
         with open(config_path,"w") as config:
             config.write(json.dumps(self.__dict__,ensure_ascii=False,indent = 2))
+    # Only these keys may be changed through the admin API. Allowing any key let a
+    # caller flip demo_mode, point oauth_url/api_url at their own server to steal
+    # client_secret/tokens, or change config_path to write files anywhere.
+    SETINFO_ALLOWED_KEYS = {"appName","redirect_uri","code"}
     def setInfo(self,newInfo):
+        if self.demo_mode == True:
+            raise self.generateError(403,"Demo mode","Not available in demo mode")
+        if type(newInfo) != dict:
+            raise self.generateError(400,"Bad request","newInfo must be a JSON object.")
+        for key in newInfo.keys():
+            if key not in self.SETINFO_ALLOWED_KEYS:
+                raise self.generateError(400,"Bad request","Key not allowed: " + str(key))
+            if type(newInfo[key]) != str:
+                raise self.generateError(400,"Bad request","Value must be a string: " + str(key))
         for key in newInfo.keys():
             self.__dict__[key] = newInfo[key]
         with open(self.config_path,"w") as config:

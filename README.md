@@ -4,8 +4,17 @@ This panel can let you distribute Office 365 account via invite code or email
 ## requirement
 ```bash
 sudo apt-get install tmux python3 python3-pip
-sudo pip3 install tornado js2py
+sudo pip3 install tornado quickjs
 ```
+
+### Security notes
+- Do not run it as root. Create a dedicated user and run it from that account.
+- The CAPTCHA check function is JavaScript entered on the admin page. It runs in an isolated QuickJS
+  context (no filesystem, network or Python access, 0.2s and 32MB limits). Earlier versions used js2py,
+  which let anyone who could log in as admin execute commands on the server. Upgrade if you run an older version.
+- In demo mode (`demo_mode: true`) all endpoints that change settings, test the CAPTCHA API or run the
+  check function are refused, because the demo admin password is public. Never use the demo password on a real
+  instance.
 
 ## Installation
 ```bash
