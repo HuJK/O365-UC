@@ -23,6 +23,12 @@ p = o365_creater_auth.pwd("./config/config_pwd.json") #admin login
 
 g = o365_creater_auth.pwd_guest("./config/config_guest.json") #guest login
 
+def deny_in_demo_mode():
+    # Demo instances publish their admin password, so every action that changes
+    # settings, runs admin-supplied code or makes admin-chosen requests is refused.
+    if p.demo_mode == True or o.demo_mode == True:
+        raise p.generateError(403,"Demo mode","Not available in demo mode","https://github.com/HuJK/O365-UC")
+
 def protect_info(info_in,protected_keys):
     if type(info_in) == dict:
         return {k:protect_info(v,protected_keys) if (k in protected_keys) else v for k,v in info_in.items()}
@@ -144,6 +150,9 @@ class CAPTCHAHandler(RequestHandlerWithCROS):
             session_id = self.get_argument('session_id', True)
             self.p.checkLoginErr(session_id)
             test_func = self.get_argument('test_func',  default=False)
+            test_req_params = self.get_argument('test_req_params',  default=False)
+            if test_func != False or test_req_params != False:
+                deny_in_demo_mode()
             if test_func == "p":
                 test_func_body = self.get_argument('test_func_body',  default="")
                 self.write(json.dumps(await self.p.CAPTCHA_verify_api_check("undefined",test_func_body,use_real=False),indent=2, ensure_ascii=False))
@@ -152,7 +161,6 @@ class CAPTCHAHandler(RequestHandlerWithCROS):
                 test_func_body = self.get_argument('test_func_body',  default="")
                 self.write(json.dumps(await self.g.CAPTCHA_verify_api_check("undefined",test_func_body,use_real=False),indent=2, ensure_ascii=False))
                 return
-            test_req_params = self.get_argument('test_req_params',  default=False)
             if test_req_params == "p":
                 test_req_body = json.loads(self.get_argument('test_req_body',  default=""))
                 test_ret = await self.p.CAPTCHA_check("undefined",test_req_body)
@@ -185,6 +193,7 @@ class CAPTCHAHandler(RequestHandlerWithCROS):
         try:
             session_id = self.get_argument('session_id', True)
             self.p.checkLoginErr(session_id)
+            deny_in_demo_mode()
             new_config =  json.loads(self.request.body)["new_config"]
             self.p.setCAPTCHAsettings(new_config["p"])
             self.g.setCAPTCHAsettings(new_config["g"])
@@ -280,6 +289,7 @@ class setSecretHandler(RequestHandlerWithCROS):
         try:
             session_id = self.get_argument('session_id', True)
             p.checkLoginErr(session_id)#################Need Login
+            deny_in_demo_mode()
             secret = self.get_argument('secret', True)
             client_id = self.get_argument('client_id', True)
             o.setSecret(secret,client_id)
@@ -359,6 +369,7 @@ class initToken(RequestHandlerWithCROS):
         try:
             session_id = self.get_argument('session_id', True)
             p.checkLoginErr(session_id)#################Need Login
+            deny_in_demo_mode()
             await o.initToken()
             self.write("OK")
         except HTTPClientError as e:
@@ -411,6 +422,7 @@ class setDomainsAndLicences(RequestHandlerWithCROS):
         try:
             session_id = self.get_argument('session_id', True)
             p.checkLoginErr(session_id)#################Need Login
+            deny_in_demo_mode()
             availableDomains = json.loads(self.get_argument('availableDomains', True))
             availableLicences = json.loads(self.get_argument('availableLicences', True))
             maxAllowedLicense = int(self.get_argument('maxAllowedLicense', 1))

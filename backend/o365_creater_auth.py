@@ -4,7 +4,6 @@ import re
 import copy
 import time
 import json
-import js2py
 import socket
 import string
 import urllib
@@ -16,8 +15,8 @@ import functools
 import ipaddress
 import tornado.web
 import tornado.ioloop
-import multiprocessing
 import tornado.httpclient
+import js_sandbox
 from tornado import httputil
 from collections import defaultdict
 from tornado.escape import _unicode
@@ -132,7 +131,9 @@ class pwd():
     def getCAPTCHAsettings(self):
         return { k:v for k,v in self.__dict__.items() if (k.startswith("CAPTCHA_") or k.startswith("GETPWD_") or k.startswith("MAIL_") or k.startswith("DEFAULT_")) }
     def setCAPTCHAsettings(self,newSetting):
-        newSetting = { k:v for k,v in newSetting.items() if (k.startswith("CAPTCHA_") or k.startswith("GETPWD_") or k.startswith("MAIL_") or k.startswith("DEFAULT_")) }
+        if self.demo_mode == True:
+            raise self.generateError(403,"Demo mode","Not available in demo mode","https://github.com/HuJK/O365-UC")
+        newSetting ={ k:v for k,v in newSetting.items() if (k.startswith("CAPTCHA_") or k.startswith("GETPWD_") or k.startswith("MAIL_") or k.startswith("DEFAULT_")) }
         self.__dict__ = {**self.__dict__ , **newSetting}
         with open(self.config_path,"w") as config:
             config.write(json.dumps(self.__dict__,ensure_ascii=False,indent = 2,default=lambda o:None))
@@ -183,11 +184,6 @@ class pwd():
             return response
         except Exception as e:
             raise self.generateError(400,"CAPTCHA API fetch error",e,error_url="https://www.tornadoweb.org/en/stable/httpclient.html#tornado.httpclient.AsyncHTTPClient.fetch")
-    def check_func_wrapper(self,func,parm,retv):
-        try:
-            retv["val"] = func(parm)
-        except Exception as e:
-            retv["err"] = str(e)
     async def CAPTCHA_verify_api_check(self,CAPTCHA,jsfuncstr,use_real=True):
         if CAPTCHA in self._CAPTCHA_reused and self._CAPTCHA_reused[CAPTCHA]["expire"] > time.time():
             self._CAPTCHA_reused = {k:v for (k,v) in self._CAPTCHA_reused.items() if v["expire"] >= time.time()}
@@ -195,35 +191,25 @@ class pwd():
             with open(self.config_path,"w") as config:
                 config.write(json.dumps(self.__dict__,ensure_ascii=False,indent = 2,default=lambda o:None))
             return True
-        try:
-            check_func = js2py.eval_js(jsfuncstr)
-        except Exception as e:
-            raise self.generateError(400,"JsException",e,error_url="https://github.com/PiotrDabkowski/Js2Py")
         timeout = 0.1
         if self._CAPTCHA_api_response_example == None or use_real:
             timeout = 0.2
             response = await self.CAPTCHA_check(CAPTCHA,self.CAPTCHA_verify_api)
         else:
             response = self._CAPTCHA_api_response_example
+        # The check function is untrusted JavaScript: run it in an isolated
+        # QuickJS context with no access to Python, the filesystem or the network.
         try:
-            func_ret = multiprocessing.Manager().dict()
-            func_ret.update({"val":None,"err":None})
-            prcs = multiprocessing.Process(target=self.check_func_wrapper, args=[check_func,response,func_ret])
-            prcs.start()
-            prcs.join(timeout=timeout)
-            if prcs.is_alive():
-                prcs.terminate()
-                raise TimeoutError("TimeoutError: Maximum execution time exceeded in your response_check_function.")
-        except Exception as e:
-            raise self.generateError(400,"JsException",e,"https://github.com/PiotrDabkowski/Js2Py")
-        if func_ret["err"] != None:
-            raise self.generateError(400,"JsRuntimeError",func_ret["err"],"https://github.com/PiotrDabkowski/Js2Py")
-        if func_ret["val"] == True:
-            return True
-        elif type(func_ret["val"]) == str:
-            return func_ret["val"]
-        else:
-            raise self.generateError(400,"Incompatible function","Your function must return true(success) or string(error_msg).","https://github.com/HuJK/O365-UC")
+            ret = js_sandbox.run_check_function(jsfuncstr,response,time_limit=timeout)
+        except js_sandbox.JsCompileError as e:
+            raise self.generateError(400,"JsException",e,"https://github.com/HuJK/O365-UC")
+        except js_sandbox.JsTimeoutError as e:
+            raise self.generateError(400,"JsException","TimeoutError: " + str(e),"https://github.com/HuJK/O365-UC")
+        except js_sandbox.JsRuntimeError as e:
+            raise self.generateError(400,"JsRuntimeError",e,"https://github.com/HuJK/O365-UC")
+        except ValueError as e:
+            raise self.generateError(400,"Incompatible function",e,"https://github.com/HuJK/O365-UC")
+        return ret
     def check(self,pwdIn):
         return hashlib.pbkdf2_hmac('sha256', pwdIn.encode("utf8"), self.password["salt"].encode("utf8"), 100000).hex() == self.password["pwdHash"]
     def setPassword(self,newPwd):
